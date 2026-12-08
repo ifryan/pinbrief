@@ -1,0 +1,48 @@
+# Dependencies and package-manager caches
+node_modules/
+.pnpm-store/
+.npm/
+.eslintcache
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build and test output
+dist/
+build/
+coverage/
+.vite/
+.next/
+out/
+.turbo/
+.vercel/
+next-env.d.ts
+
+# Local environment
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+
+# SQLite databases and journal files
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+
+# Operating system files
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
