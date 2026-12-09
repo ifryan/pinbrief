@@ -46,3 +46,7 @@ next-env.d.ts
 ._*
 Thumbs.db
 Desktop.ini
+
+.scratch/
+.data/
+packages/widget/src/generated/validate.cjs

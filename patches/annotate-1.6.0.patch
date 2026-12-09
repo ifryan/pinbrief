@@ -1,0 +1,348 @@
+--- a/annotate.mjs
++++ b/annotate.mjs
+@@ -21,7 +21,7 @@
+     },
+   };
+   Object.defineProperty(controller, "config", { enumerable: true, get: function () { return instance ? instance.config : null; } });
+-  ["open", "close", "toggle", "enable", "disable", "setTool", "refresh", "comments", "focus", "toast", "export", "import", "clear", "submit", "setStatus", "assign", "syncState"].forEach(function (name) {
++  ["open", "close", "toggle", "enable", "disable", "setTool", "refresh", "comments", "focus", "toast", "export", "import", "clear", "submit", "setStatus", "assign", "syncState", "localSnapshot"].forEach(function (name) {
+     controller[name] = function () {
+       if (!instance) throw new Error("Call Annotate.init() first");
+       return instance[name].apply(instance, arguments);
+@@ -152,7 +152,7 @@
+   var state = {
+     tool: "cursor", // cursor | highlight | rect | circle | pin | pen
+     color: store.get("an-color") || COLORS[0].hex,
+-    author: store.get("an-author") || "",
++    author: REMOTE || globalConfig.auth ? "" : store.get("pinbrief:name:" + CFG.project) || "",
+     authorId: null, // server-assigned reviewer id; only set by a remote session
+     // note & share are set by the author via data-note / data-share-email on
+     // the embed script — they are static and never edited by the reviewer.
+@@ -238,7 +238,7 @@
+     } catch (e) {}
+   }
+   var REMOTE = !!API_BASE;
+-  var STORE_KEY = REMOTE ? "annotate:remote:" + CFG.reviewId : LOCAL_STORE_KEY;
++  var STORE_KEY = REMOTE ? "annotate:remote:" + API_BASE : LOCAL_STORE_KEY;
+   function dbRead() {
+     var d;
+     try { d = JSON.parse(store.get(STORE_KEY) || "null"); } catch (e) { d = null; }
+@@ -316,6 +316,8 @@
+       color: safeColor(c.color),
+       anchor: c.anchor ? { exact: c.anchor.exact, prefix: c.anchor.prefix, suffix: c.anchor.suffix } : null,
+       geom: normalizeGeom(c.geom),
++      selector: c.selector || null,
++      viewport: c.viewport || null,
+       visibility: c.visibility === "private" ? "private" : "shared",
+       status: status,
+       resolved: closed,
+@@ -337,6 +339,7 @@
+   // A comment is "mine" when the server identity matches, or — with no
+   // identity on either side — when the display name matches.
+   function isMine(c) {
++    if (REMOTE) return !!state.authorId && c.authorId === state.authorId;
+     if (state.authorId && c.authorId) return c.authorId === state.authorId;
+     return c.author === (state.author || "Anonymous");
+   }
+@@ -393,7 +396,9 @@
+       schema: SCHEMA,
+       id: uid(),
+       page: PAGE,
+-      url: location.href,
++      url: location.origin + location.pathname,
++      viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
++      selector: draft.selector || (draft.geom && draft.geom.selector) || null,
+       type: draft.type || "note",
+       author: state.author || "Anonymous",
+       authorId: state.authorId,
+@@ -432,6 +437,7 @@
+       return null;
+     }
+     if (!isValidComment(c)) return null;
++    if (REMOTE && !isMine(c) && !changes.reply && !changes.deleteReply) return null;
+     c = normalizeComment(serialize(c));
+     var now = new Date().toISOString(), fields = [];
+     if (typeof changes.text === "string" && changes.text.slice(0, MAX_COMMENT_TEXT) !== c.text) {
+@@ -508,7 +514,7 @@
+   // server's view back in. Nothing here runs, and nothing leaves the page,
+   // without data-api.
+   // --------------------------------------------------------------------------
+-  var QUEUE_KEY = "annotate:queue:" + CFG.reviewId;
++  var QUEUE_KEY = "annotate:queue:" + API_BASE;
+   var INVITE_KEY = "annotate:invite:" + CFG.reviewId;
+   var CONTENT_FIELDS = ["text", "color", "anchor", "geom", "status", "assignee"];
+   var UNDO_MS = 5500;
+@@ -609,7 +615,7 @@
+     return { state: s, pending: pending };
+   }
+   var SYNC_TEXT = {
+-    idle: "Sent to the review. The author sees your comments as you post them; there is nothing to submit.",
++    idle: "Shared feedback is up to date.",
+     pending: "Sending to the review…",
+     offline: "Offline — changes are kept here and sent when the connection returns.",
+     error: "Not signed in to the review — changes are kept on this device.",
+@@ -625,6 +631,7 @@
+       var row = note.parentNode;
+       if (row && row.classList) { row.classList.toggle("an-synced", s.state === "idle"); var ic = row.firstChild; if (ic && ic.innerHTML !== undefined) ic.innerHTML = s.state === "idle" ? ICONS.check : ICONS.info; }
+     }
++    if (booted && footEl) renderFooter();
+     dispatch("annotate:sync", s);
+   }
+   function settleWaiters(error) {
+@@ -695,7 +702,7 @@
+     if (sync.sessionPromise) return sync.sessionPromise;
+     var p;
+     if (authHook) {
+-      p = Promise.resolve().then(function () { return authHook.getToken(); }).then(function (token) {
++      p = Promise.resolve().then(function () { return authHook.getToken(!!force); }).then(function (token) {
+         sync.token = typeof token === "string" && token ? token : null;
+         sync.expiresAt = sync.token ? Infinity : 0;
+         return sync.token ? hookReviewer() : null;
+@@ -1034,7 +1041,7 @@
+ 
+   // Read marks: per comment, the server updatedAt this browser last showed
+   // the reviewer. Kept per review in localStorage, never sent anywhere.
+-  var READ_KEY = "annotate:read:" + CFG.reviewId;
++  var READ_KEY = "annotate:read:" + API_BASE;
+   function readMarks() {
+     var m;
+     try { m = JSON.parse(store.get(READ_KEY) || "{}"); } catch (e) { m = null; }
+@@ -1068,7 +1075,8 @@
+     clearTimeout(sync.pollTimer);
+     if (document.hidden) return;   // resumed on visibilitychange
+     sync.pollTimer = setTimeout(poll, CFG.pollInterval);
+-    if (!sync.token || sync.polling) return;
++    if (!sync.token) { ensureSession(true).then(function (token) { if (token) poll(); }, function () { sync.offline = true; syncChanged(); }); return; }
++    if (sync.polling) return;
+     var page = wirePage(PAGE), localKey = PAGE, acks = sync.acks;
+     if (sync.etagPage !== page) { sync.etag = ""; sync.etagPage = page; }
+     sync.polling = true;
+@@ -1076,7 +1084,7 @@
+       .then(function (r) {
+         if (destroyed || !REMOTE) return;
+         var status = r.res.status;
+-        if (status === 401) { sync.token = null; ensureSession(true); return; }
++        if (status === 401) { sync.token = null; ensureSession(true).catch(function () { sync.offline = true; syncChanged(); }); return; }
+         if (status === 304) { sync.offline = false; syncChanged(); return; }
+         if (status !== 200 || !r.data || !Array.isArray(r.data.comments)) return;
+         sync.offline = false; syncChanged();
+@@ -1755,7 +1763,7 @@
+     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+       acceptNode: function (n) {
+         if (!n.nodeValue) return NodeFilter.FILTER_REJECT;
+-        if (isOurs(n.parentNode)) return NodeFilter.FILTER_REJECT;
++        if (isOurs(n.parentNode) || n.parentElement.closest(globalConfig.exclusions)) return NodeFilter.FILTER_REJECT;
+         var p = n.parentNode.nodeName;
+         if (p === "SCRIPT" || p === "STYLE" || p === "NOSCRIPT")
+           return NodeFilter.FILTER_REJECT;
+@@ -1769,6 +1777,7 @@
+ 
+   function quoteFromRange(range) {
+     var exact = range.toString();
++    if (exact.length > 16384) { toast("Select a shorter passage", { kind: "error" }); return null; }
+     if (!exact.trim()) return null;
+     var CTX = 48;
+     var nodes = getTextNodes();
+@@ -2334,9 +2343,22 @@
+     wrap.appendChild(box);
+     ensureHost().appendChild(wrap);
+     var releaseTrap = trapFocus(wrap);
+-    function done() {
+-      state.author = input.value.trim() || "Anonymous";
+-      store.set("an-author", state.author);
++    async function done() {
++      if (btn.disabled) return;
++      var name = input.value.trim();
++      if (!name || name.length > 80) { input.focus(); return; }
++      if (authHook) {
++        btn.disabled = true;
++        try {
++          await globalConfig.identify(name);
++          if (!await ensureSession()) throw Error("Session unavailable");
++          if (destroyed) return;
++          startSync();
++        } catch (error) { btn.disabled = false; toast(error.message, { kind: "error" }); return; }
++      } else {
++        state.author = name;
++        if (!store.set("pinbrief:name:" + CFG.project, name)) toast("Name could not be saved on this device", { kind: "error" });
++      }
+       releaseTrap();
+       wrap.remove();
+       renderNote();
+@@ -2401,18 +2423,22 @@
+       if (!sel || sel.isCollapsed) return;
+       var range = sel.getRangeAt(0);
+       if (isOurs(range.commonAncestorContainer)) return;
++      var parent = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
++      if (parent.closest(globalConfig.exclusions) || Array.from(parent.querySelectorAll(globalConfig.exclusions)).some(function (n) { return range.intersectsNode(n); })) return;
++      var selector = cssPath(parent);
+       var q = quoteFromRange(range);
+       if (!q) return;
+       var rect = range.getBoundingClientRect();
+       paintTemp(range.cloneRange(), state.color);
+       sel.removeAllRanges();
+-      openComposer(rect.left, rect.bottom + 6, { type: "highlight", color: state.color, anchor: q });
++      openComposer(rect.left, rect.bottom + 6, { type: "highlight", color: state.color, anchor: q, selector: selector });
+     }, 0);
+   });
+ 
+   var drawing = null;
+   function onDown(e) {
+     if (!state.enabled) return;
++    if (e.target.closest && e.target.closest(globalConfig.exclusions)) return;
+     if (e.button !== 0 && e.pointerType === "mouse") return;
+     // The name dialog too: a click there must not start a new pin or shape
+     // over the draft that is waiting for the name.
+@@ -2592,8 +2618,7 @@
+ 
+     launchEl = el("button", { id: "__an_launch", class: SIDE, html: ICONS.bubble + "<span>Review</span>" });
+     listen(launchEl, "click", function () {
+-      if (!state.author && !hasInvite() && !authHook) askName(function () { setEnabled(true); });
+-      else setEnabled(true);
++      setEnabled(true);
+     });
+     ensureHost().appendChild(launchEl);
+ 
+@@ -2616,8 +2641,6 @@
+     var header = el("div", { class: "an-ph" }, [
+       el("h2", { text: "Comments" }),
+       el("span", { class: "an-pcount", id: "__an_sub", text: "0" }),
+-      el("button", { class: "an-hbtn", html: ICONS.upload, title: "Import comments from a JSON file", "aria-label": "Import comments from a JSON file", onclick: function (e) { e.stopPropagation(); pickImportFile(); } }),
+-      el("button", { class: "an-hbtn", html: ICONS.download, title: "Download comments as JSON", "aria-label": "Download comments as JSON", onclick: function (e) { e.stopPropagation(); exportComments(); } }),
+       el("button", { class: "an-x", html: "&times;", "aria-label": "Close comments panel", onclick: closePanel }),
+     ]);
+     var search = el("div", { class: "an-search" }, [
+@@ -2737,6 +2760,7 @@
+   var BLOCK_SEL = CFG.blocks ||
+     "h1,h2,h3,h4,p,li,blockquote,pre,figure,.section-title,.section-deck,.hero-title,.pullquote,.fact-text";
+   function eligibleBlock(node) {
++    if (node && node.closest && node.closest(globalConfig.exclusions)) return null;
+     while (node && node.nodeType === 1) {
+       if (node.id && String(node.id).indexOf("__an") === 0) return null;
+       if (node.closest && (node.closest("#__an_bar") || node.closest("#__an_panel") || node.closest("#__an_compose"))) return null;
+@@ -2754,7 +2778,7 @@
+     ensureHost().appendChild(plusBtn);
+     listen(plusBtn, "click", function (e) {
+       e.stopPropagation();
+-      if (!plusTarget) return;
++      if (!plusTarget || plusTarget.closest(globalConfig.exclusions)) return;
+       var r = plusTarget.getBoundingClientRect();
+       openComposer(r.left, r.bottom + 6, {
+         type: "block", color: state.color,
+@@ -2835,6 +2859,15 @@
+   }
+ 
+   function setEnabled(on) {
++    if (on && !state.author) {
++      if (authHook) {
++        ensureSession().then(function (token) {
++          if (destroyed) return;
++          if (token) setEnabled(true); else askName(function () { setEnabled(true); });
++        }).catch(function (err) { if (!destroyed && !globalConfig.recoverSession()) toast(err.message, { kind: "error" }); });
++      } else askName(function () { setEnabled(true); });
++      return;
++    }
+     state.enabled = on;
+     watchContent();
+     store.set("an-off", on ? "0" : "1");
+@@ -2844,8 +2877,7 @@
+       if (overlay) overlay.style.display = "";
+       if (pinLayer) pinLayer.style.display = "";
+       if (launchEl) launchEl.classList.remove("an-show");
+-      renderAll();
+-      renderPanel();
++      loadData();
+     } else {
+       setTool("cursor");
+       cancelDraft();
+@@ -3030,6 +3062,7 @@
+       if (c.resolved)
+         card.appendChild(el("div", { class: "an-disposal", text: STATUSES[c.status] +
+           (c.resolvedBy ? " by " + whoIs(c, c.resolvedBy) : "") + (c.resolvedAt ? " · " + fmtTime(c.resolvedAt) : "") }));
++      if (c.selector && !resolveAnchorEl(c.selector)) card.appendChild(el("div", { class: "an-quote", text: "Recorded location: " + c.selector }));
+       if (c.type === "highlight" && c.anchor && c.anchor.exact)
+         card.appendChild(el("div", { class: "an-quote", text: '“' + c.anchor.exact + '”' }));
+       var bodyEl = el("div", { class: "an-body", text: c.text || "" });
+@@ -3111,12 +3144,12 @@
+         el("button", { class: "an-mini", html: ICONS.reply + "<span>Reply</span>", onclick: function (e) {
+           e.stopPropagation(); rbox.classList.toggle("an-show"); rin.focus();
+         } }),
+-        el("button", { class: "an-mini", html: (c.resolved ? "" : ICONS.check) + "<span>" + (c.resolved ? "Reopen" : "Resolve") + "</span>", onclick: function (e) {
++        canDelete(c) ? el("button", { class: "an-mini", html: (c.resolved ? "" : ICONS.check) + "<span>" + (c.resolved ? "Reopen" : "Resolve") + "</span>", onclick: function (e) {
+           e.stopPropagation();
+           var updated = patchComment(c.id, { resolved: !c.resolved });
+           if (updated) { mergeComment(updated); renderAll(); renderPanel(); }
+-        } }),
+-        !REMOTE || isReviewAuthor() ? statusSelect(c) : null,
++        } }) : null,
++        canDelete(c) ? statusSelect(c) : null,
+         assignButton(c),
+         isMine(c) ? el("button", { class: "an-mini", html: ICONS.edit + "<span>Edit</span>", onclick: function (e) {
+           e.stopPropagation();
+@@ -3576,6 +3609,7 @@
+         ? "Saved in this browser. Download or share to send your comments."
+         : "Saved in this browser. Download to send your comments." }),
+     ]));
++    if (globalConfig.panelAction) { footEl.appendChild(globalConfig.panelAction()); return; }
+     if (REMOTE) footEl.appendChild(el("div", { class: "an-exportlbl", text: "Keep a copy" }));
+     footEl.appendChild(el("div", { class: "an-footrow" + (canShare ? " an-four" : "") }, [
+       // The pulse asks for action; in a synced review there is none to take.
+@@ -3766,7 +3800,7 @@
+   // ==========================================================================
+   // BOOT
+   // ==========================================================================
+-  var firstLoad = true;
++  var focusedLink = "";
+   // Route identity changes ONLY here — during boot, an explicit public
+   // refresh() or opt-in SPA navigation. Internal reloads (storage sync, import, clear) must not switch
+   // PAGE mid-route, or they'd discard the current route's drafts/comments.
+@@ -3786,13 +3820,15 @@
+     state.comments = pageComments().filter(function (c) { return !pendingDeletes[c.id]; });
+     renderAll();
+     renderPanel();
+-    if (firstLoad) {
+-      firstLoad = false;
+-      var m = location.hash.match(/^#an=(.+)$/);
++    var link = location.pathname + location.hash;
++    if (!location.hash) focusedLink = "";
++    if (link !== focusedLink && state.enabled) {
++      var m = location.hash.match(/^#an=([a-zA-Z0-9_-]{1,128})$/);
+       if (m) {
+         var target = decodeURIComponent(m[1]);
+-        if (state.comments.some(function (c) { return c.id === target; }))
+-          setTimeout(function () { focusComment(target, false); }, 150);
++        if (state.comments.some(function (c) { return c.id === target; })) {
++          focusedLink = link; state.filter = "all"; state.query = ""; focusComment(target, false);
++        }
+       }
+     }
+   }
+@@ -3846,9 +3882,10 @@
+       // Cancel old-page drafts synchronously, before a same-turn UI action can
+       // persist them against the new URL. Defer DOM rendering for the router.
+       syncPageKey();
+-      clearTimeout(routeTimer); routeTimer = setTimeout(function () { loadData(); }, 0);
++      clearTimeout(routeTimer); routeTimer = setTimeout(function () { loadData(); if (REMOTE) poll(); }, 0);
+     }
+     listen(window, "popstate", navigate);
++    listen(window, "hashchange", navigate);
+     ["pushState", "replaceState"].forEach(function (name) {
+       var original = window.history[name];
+       var wrapper = function () { var result = original.apply(this, arguments); if (!destroyed) navigate(); return result; };
+@@ -3860,7 +3897,7 @@
+   function boot() {
+     if (destroyed || booted) return;
+     booted = true;
+-    captureInvite();
++    if (!authHook) captureInvite();
+     buildUI();
+     ensureOverlay();
+     setupBlockPlus();
+@@ -3900,6 +3937,7 @@
+       if (REMOTE) { sync.held = false; sync.etag = ""; ensureSession(!sync.token).then(function (t) { if (t) { scheduleFlush(0); poll(); } }, function () {}); }
+     },
+     comments: function () { return state.comments.map(serialize); },
++    localSnapshot: function () { return REMOTE ? [] : projectComments().map(serialize); },
+     focus: function (id) { focusComment(id, false); },
+     toast: toast,
+     export: function (options) { exportComments(options); },

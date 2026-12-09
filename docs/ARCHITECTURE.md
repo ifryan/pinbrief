@@ -1,6 +1,6 @@
 # PinBrief V1 architecture
 
-V1 lets visitors to a preview site annotate pages and discuss changes with teammates without creating accounts. A reviewer can hand the entire project's feedback to a coding agent as Markdown or JSON. A site can also run the widget without a server for individual review. This document specifies the planned implementation and acceptance criteria.
+V1 lets visitors to a preview site annotate pages and discuss changes with teammates without creating accounts. A reviewer can hand the entire project's feedback to a coding agent as Markdown or JSON. A site can also run the widget without a server for individual review. This document specifies the implementation and acceptance criteria.
 
 ## Workspace and packages
 
@@ -92,7 +92,7 @@ Export files are a PinBrief contract versioned independently of upstream's wire 
 
 ### JSON Schema outline
 
-Use JSON Schema 2020-12. The object shape below defines the V1 fields and constraints. The implementation will ship the machine-readable schema with the shared export code.
+Use JSON Schema 2020-12. The object shape below defines the V1 fields and constraints. The implementation ships the machine-readable schema with the shared export code.
 
 | Object | Required V1 fields |
 | --- | --- |

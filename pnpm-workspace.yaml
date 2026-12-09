@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+  - apps/*
+  - examples/*
+minimumReleaseAge: 0
+allowBuilds:
+  esbuild: true
+  sharp: true
+patchedDependencies:
+  "@reviewjs/annotate@1.6.0": patches/annotate-1.6.0.patch

@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "storefront": {
+      "origins": ["http://localhost:4318", "http://localhost:4319"]
+    }
+  }
+}

@@ -6,7 +6,21 @@
 
 Deploy a redesign to staging and drop the link into your team chat. Teammates open the page, enter a display name once, then highlight text, circle an area, or drop a pin and leave a comment. Everyone in the review can see and reply to each other's feedback as it syncs. When you're ready to make changes, export **all pages in the project** as Agent-ready Markdown or JSON. Paste the Markdown into Codex, Claude Code, or Cursor so it can find the right route, element, viewport, and discussion without piecing together screenshots and chat messages.
 
-PinBrief is in the planning stage. The packages, Docker image, and interfaces below describe the intended V1 release.
+## Run the demo
+
+Use Node.js 24 LTS and pnpm 11. From the checkout:
+
+```sh
+pnpm install
+pnpm build
+pnpm typecheck
+pnpm test
+pnpm demo
+```
+
+Open [the shared preview](http://localhost:4318/) and [the local-only review](http://localhost:4318/local). The demo serves the Hub on port 4317. Open another browser profile to review as a teammate. Stop both servers with Ctrl+C.
+
+Run `pnpm e2e` for the Chromium acceptance suite and `pnpm release` for the Next.js production and preview build checks. Install Chromium with `pnpm exec playwright install chromium` or set `CHROMIUM_PATH` to an existing binary. The Next.js example uses webpack. To run its shared preview with the demo Hub, build with `PINBRIEF_RELEASE_TARGET=preview pnpm --filter demo-next build` and run `pnpm --filter demo-next exec next start -p 4319`.
 
 ## How it fits together
 
@@ -40,11 +54,11 @@ For local-only review, serve the standalone `widget.js` with your preview, use `
 
 ### B. Add it to a React, Vite, or Next.js project
 
-Install `@pinbrief/react` for React and Next.js. For a non-React Vite app, install `pinbrief` and call `mountPinBrief()` from its preview entry.
+Use the workspace package `@pinbrief/react` for React and Next.js. For a non-React Vite app, use `pinbrief` and call `mountPinBrief()` from its preview entry. The packages can also be packed locally from their directories after building.
 
 ```sh
-pnpm add @pinbrief/react
-# Non-React apps: pnpm add pinbrief
+pnpm --filter @pinbrief/react pack
+pnpm --filter pinbrief pack
 ```
 
 ```tsx
@@ -80,14 +94,17 @@ Save the following as `projects.json`. Add an entry for each preview site that n
 ```
 
 ```sh
+docker build -f docker/Dockerfile -t pinbrief-hub:v1 .
 docker run -d --name pinbrief-hub \
   -p 127.0.0.1:4317:4317 \
   -v pinbrief-data:/data \
   -v "$PWD/projects.json:/config/projects.json:ro" \
-  ghcr.io/ifryan/pinbrief-hub:1.0.0
+  pinbrief-hub:v1
 ```
 
 Serve the Hub over HTTPS at `review.example.com` with a reverse proxy to port `4317`. Keep the SQLite volume across updates. Use the same Hub URL in every preview, with a different `project` for each review space.
+
+Read the [operations guide](docs/OPERATIONS.md) for SQLite backup, restore, revocation and project removal.
 
 ## Agent-ready export
 
@@ -95,29 +112,36 @@ In the comment panel, select **Export for Agent** and choose **Copy Markdown**, 
 
 ```markdown
 # PinBrief review — storefront
-- Scope: Shared · All routes · Unresolved only · 2026-12-01
+
+Scope: shared · Filter: open · 2026-12-01
 
 ## /checkout
-### pb-014 · Pin · Open
-- Author: Maya · Viewport: 390 × 844 CSS px · DPR 3
-- Selector: `[data-testid="place-order"]`
-- Position: x=0.92, y=0.48 relative to the selected element (0–1)
+
+### pb-014 · pin · open
+
+- Author: Maya
+- Viewport: 390 × 844 CSS px · DPR 3
+- Selector: ` [data-testid="place-order"] `
+- Geometry: ` {"kind":"pin","space":"anchor-box","x":0.92,"y":0.48} `
 - Reproduce: <https://staging.example.com/checkout#an=pb-014>
 
-> Maya: The sticky order summary covers the right side of “Place order” on mobile. Keep the entire button visible when the summary is expanded.
->
-> Leo: Reproduced at 390 px with two items. The button is fully visible at 430 px.
+> Maya: Keep the order summary clear of the checkout button.
+
+> Leo: Reproduced at 390 CSS pixels.
 
 ## /pricing
-### pb-021 · Text highlight · In progress
-- Author: Leo · Viewport: 1440 × 900 CSS px · DPR 1
-- Selector: `#team-plan p.billing-note`
-- Text anchor: exact `Billed monthly` · prefix `Team plan. ` · suffix `. Cancel anytime.`
+
+### pb-021 · highlight · in_progress
+
+- Author: Leo
+- Viewport: 1440 × 900 CSS px · DPR 1
+- Selector: ` #team-plan p.billing-note `
+- exact: ` Billed monthly `
+- prefix: ` Team plan.  `
+- suffix: ` . Cancel anytime. `
 - Reproduce: <https://staging.example.com/pricing#an=pb-021>
 
-> Leo: The annual plan shows monthly billing copy after switching the billing toggle. Update the note when the billing period changes.
->
-> Maya: Confirmed. The price changes to the annual amount as expected.
+> Leo: Update this text when annual billing is selected.
 ```
 
 ## Why PinBrief?
@@ -138,4 +162,4 @@ See the [V1 architecture and milestones](docs/ARCHITECTURE.md).
 
 ## License & acknowledgments
 
-PinBrief is licensed under the [MIT License](LICENSE). The planned annotation engine is [`@reviewjs/annotate`](https://github.com/reviewjs/annotate), also MIT-licensed. Thanks to the annotate.js contributors. See [third-party notices](THIRD_PARTY_NOTICES.md) for the upstream copyright and license.
+PinBrief is licensed under the [MIT License](LICENSE). The bundled annotation engine is [`@reviewjs/annotate`](https://github.com/reviewjs/annotate), also MIT-licensed. Thanks to the annotate.js contributors. See [third-party notices](THIRD_PARTY_NOTICES.md) for the upstream copyright and license.

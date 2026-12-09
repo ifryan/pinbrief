@@ -1,0 +1,9 @@
+{
+  "name": "demo-static",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node demo.mjs",
+    "typecheck": "tsc --noEmit"
+  }
+}

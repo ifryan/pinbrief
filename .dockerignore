@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/dist
+**/.next
+.scratch
+.data
+**/*.sqlite*
+**/*.tsbuildinfo
+**/.env*
+**/*.tgz
+HANDOFF.md
+packages/widget/src/generated/validate.cjs

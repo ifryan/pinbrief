@@ -1,0 +1,12 @@
+{
+  "name": "@pinbrief/hub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pinbrief": "workspace:*"
+  }
+}
